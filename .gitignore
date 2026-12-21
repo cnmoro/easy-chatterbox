@@ -1,0 +1,11 @@
+/target/
+/data/
+/runtime/
+/models/
+/*.wav
+/*.m4a
+/*.log
+/.env
+/*.part
+*.exe
+*.dll

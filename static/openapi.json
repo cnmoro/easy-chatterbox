@@ -1,0 +1,725 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Easy Chatterbox",
+    "version": "0.1.0",
+    "description": "Local multilingual text to speech on NVIDIA CUDA. Use only voices you have permission to clone. See [agent instructions](/agents.md)."
+  },
+  "paths": {
+    "/v1/speech": {
+      "post": {
+        "tags": [
+          "Speech"
+        ],
+        "summary": "Generate a WAV from text",
+        "operationId": "speak",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Speech"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "24 kHz mono PCM16 WAV",
+            "content": {
+              "audio/wav": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            },
+            "headers": {
+              "X-Audio-Seconds": {
+                "description": "Audio duration in seconds",
+                "schema": {
+                  "type": "number"
+                }
+              },
+              "X-Generation-Ms": {
+                "description": "Time processing this request on the worker",
+                "schema": {
+                  "type": "number"
+                }
+              },
+              "X-RTF": {
+                "description": "Generation time divided by audio duration",
+                "schema": {
+                  "type": "number"
+                }
+              },
+              "X-Seed": {
+                "description": "Seed used to sample speech tokens",
+                "schema": {
+                  "type": "number"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request failed. Inspect the error message before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Request failed. Inspect the error message before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request failed. Inspect the error message before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Request failed. Inspect the error message before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed. Inspect the error message before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/voices": {
+      "get": {
+        "tags": [
+          "Voices"
+        ],
+        "summary": "List saved voices",
+        "operationId": "listVoices",
+        "responses": {
+          "200": {
+            "description": "Voice pool",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Voice"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed. Inspect the error message before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Voices"
+        ],
+        "summary": "Create a reusable voice",
+        "operationId": "createVoice",
+        "description": "Upload 3–60 seconds, 20 MiB per request. Chatterbox conditions on up to the first ten seconds. The transcript is stored for review.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "reference_text",
+                  "audio"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "reference_text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4000,
+                    "description": "What the speaker actually says"
+                  },
+                  "audio": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "WAV, MP3, FLAC, Ogg Vorbis or M4A (AAC)"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Saved voice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Voice"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request failed. Inspect the error message before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request failed. Inspect the error message before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Request failed. Inspect the error message before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed. Inspect the error message before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/voices/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "description": "The voice ID from the pool. Use default for the built-in speaker."
+        }
+      ],
+      "get": {
+        "tags": [
+          "Voices"
+        ],
+        "summary": "Read voice details and transcript",
+        "operationId": "getVoice",
+        "responses": {
+          "200": {
+            "description": "Voice details",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Voice"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Request failed. Inspect the error message before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed. Inspect the error message before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Voices"
+        ],
+        "summary": "Delete a custom voice, recording and features",
+        "operationId": "deleteVoice",
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "404": {
+            "description": "Request failed. Inspect the error message before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request failed. Inspect the error message before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed. Inspect the error message before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/voices/{id}/audio": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "description": "The voice ID from the pool. Use default for the built-in speaker."
+        }
+      ],
+      "get": {
+        "tags": [
+          "Voices"
+        ],
+        "summary": "Play the normalized reference",
+        "operationId": "referenceAudio",
+        "responses": {
+          "200": {
+            "description": "24 kHz mono PCM16 WAV",
+            "content": {
+              "audio/wav": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Request failed. Inspect the error message before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed. Inspect the error message before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/languages": {
+      "get": {
+        "tags": [
+          "Service"
+        ],
+        "summary": "List language codes and names",
+        "operationId": "languages",
+        "responses": {
+          "200": {
+            "description": "Supported languages",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed. Inspect the error message before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "tags": [
+          "Service"
+        ],
+        "summary": "Check readiness and GPU",
+        "operationId": "health",
+        "responses": {
+          "503": {
+            "description": "Still loading. Retry after two seconds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": { "type": "string", "example": "loading" },
+                    "stage": { "type": "string" },
+                    "backend": { "type": "string" }
+                  }
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Service and queue status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string"
+                    },
+                    "gpu": {
+                      "type": "string"
+                    },
+                    "backend": {
+                      "type": "string"
+                    },
+                    "device": {
+                      "type": "integer"
+                    },
+                    "in_flight": {
+                      "type": "integer"
+                    },
+                    "sample_rate": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed. Inspect the error message before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agents.md": {
+      "get": {
+        "tags": [
+          "Service"
+        ],
+        "summary": "Read the agent guide",
+        "operationId": "agentGuide",
+        "responses": {
+          "200": {
+            "description": "Instructions",
+            "content": {
+              "text/markdown": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed. Inspect the error message before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Voice": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "seconds",
+          "reference_text"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "reference_text": {
+            "type": "string"
+          },
+          "seconds": {
+            "type": "number"
+          }
+        }
+      },
+      "Speech": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "example": "The air is cool and the sea is calm."
+          },
+          "voice": {
+            "type": "string",
+            "default": "default",
+            "description": "ID from GET /v1/voices"
+          },
+          "language": {
+            "type": "string",
+            "enum": [
+              "ar",
+              "da",
+              "de",
+              "el",
+              "en",
+              "es",
+              "fi",
+              "fr",
+              "he",
+              "hi",
+              "it",
+              "ja",
+              "ko",
+              "ms",
+              "nl",
+              "no",
+              "pl",
+              "pt",
+              "ru",
+              "sv",
+              "sw",
+              "tr",
+              "zh"
+            ],
+            "default": "en"
+          },
+          "cfg": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0.5,
+            "description": "Guidance. Zero uses one branch for speed or language transfer."
+          },
+          "temperature": {
+            "type": "number",
+            "minimum": 0.05,
+            "maximum": 5,
+            "default": 0.8
+          },
+          "exaggeration": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 2,
+            "default": 0.5
+          },
+          "seed": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295,
+            "default": 0,
+            "description": "Use zero for a random seed. Controls token sampling only."
+          }
+        }
+      }
+    }
+  }
+}

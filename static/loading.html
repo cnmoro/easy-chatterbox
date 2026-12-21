@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Starting Easy Chatterbox</title>
+<style>
+body{margin:0;display:grid;place-items:center;min-height:100dvh;background:#f5f6f9;font:15px/1.5 "Segoe UI",system-ui,sans-serif;color:#202333}
+main{width:min(420px,78vw);padding:36px;background:white;border-radius:20px;border:1px solid #e3e5ed}
+h1{font-size:26px;letter-spacing:-1px;margin:0 0 20px}
+progress{width:100%;accent-color:#5844de}
+small{color:#62697c}p{overflow-wrap:anywhere}
+</style>
+<main><h1>Starting Easy Chatterbox</h1>
+<progress aria-label="Preparing the studio"></progress>
+<p role="status">Checking model files…</p>
+<small>First setup downloads about 4 GB. Loading the model can take a minute. The studio will open automatically.</small>
+</main>
+<script>
+async function check(){
+  try{
+    const info=await (await fetch('/health',{cache:'no-store'})).json();
+    if(info.status==='ready'){location.reload();return}
+    document.querySelector('p').textContent=info.stage||'Starting…';
+  }catch{
+    document.querySelector('p').textContent='Waiting for the server. Check the Easy Chatterbox window for errors.';
+  }
+  setTimeout(check,1200);
+}
+check();
+</script></html>
