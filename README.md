@@ -139,7 +139,30 @@ $body = @{ voice = $voice.id; text = 'Welcome back. Let us begin.'; language = '
 Invoke-RestMethod "$base/v1/speech" -Method Post -ContentType 'application/json' -Body $body -OutFile narration.wav
 ```
 
-`GET /v1/voices` lists IDs. See the [full API guide](static/agents.md) for retrieval, reference playback, deletion, language codes, output headers and every generation control. The per-request text limit is 300 characters. Fixed seeds control speech token sampling, though decoder noise can vary.
+`GET /v1/voices` lists IDs. See the [full API guide](static/agents.md) for retrieval, reference playback, deletion, language codes, output headers and every generation control. Fixed seeds control speech token sampling, though decoder noise can vary.
+
+## Long text and pacing
+
+Paste a full passage into the studio or send it in one `POST /v1/speech` request. The server breaks the text into phrases, uses the selected voice throughout and returns a single WAV. The three sliders below the text editor change the downloaded audio as well as the preview.
+
+| Studio control | JSON field | Default | Range |
+| --- | --- | --- | --- |
+| Speed | `speed` | 0.90× | 0.65–1.50×, preserving pitch |
+| Comma pause | `comma_pause_ms` | 220 ms | 0–3000 ms, also for semicolons and colons |
+| Sentence pause | `sentence_pause_ms` | 500 ms | 0–3000 ms, also for question marks, exclamations and newlines |
+
+For a slower reading in Portuguese, try this example in Bash.
+
+```bash
+curl -fsS http://127.0.0.1:8787/v1/speech \
+  -H 'Content-Type: application/json' \
+  -d '{"language":"pt","text":"Quando o sol apareceu, a cidade começou a acordar. Era uma manhã tranquila, perfeita para caminhar.","speed":0.85,"comma_pause_ms":280,"sentence_pause_ms":600}' \
+  -o leitura.wav
+```
+
+The pause values add silence between phrases. Natural breaths can make a break sound longer. Repeated punctuation produces one pause, and decimal separators such as `3,14` stay inside the number. Set a pause to zero to let the model handle that punctuation. Use speed 1 and both pauses 0 for the original model tempo. Short phrases can sound different when generated separately.
+
+There is no character cap on synthesis text. The HTTP request body can be up to 2 MiB, and a standard WAV must fit within 4 GiB. Long requests occupy the GPU worker until complete. Allow extra time for many short phrases. Use **Cancel** in the studio or close the HTTP connection to stop after the current phrase. The server moves output larger than 8 MiB to a temporary file and releases it after the response. The `X-Segments` header reports the number of parts joined.
 
 ## Configuration
 
@@ -155,7 +178,7 @@ Windows x64 was tested on two RTX 5060 Ti cards, one at a time. All paths resolv
 
 The Rust pipeline uses [the multilingual ONNX export](https://huggingface.co/onnx-community/chatterbox-multilingual-ONNX) of [Resemble AI Chatterbox](https://github.com/resemble-ai/chatterbox). It keeps three ONNX Runtime sessions on one dedicated CUDA worker. The Rust code reads the embedding tables directly, batches both guidance branches in one forward pass, and uses I/O binding to append to 60 fixed FP16 attention buffers in GPU memory. Setting `cfg` to 0 uses a single branch. Voice features survive restarts. Eight jobs can be outstanding at a time.
 
-A local comparison with the [Space's Torch implementation](https://huggingface.co/spaces/ResembleAI/Chatterbox-Multilingual-TTS/tree/c612a94210c0af895d6b649850d15b7ccca36594) used one RTX 5060 Ti, the same English prompt and normalized reference, seed 42, default controls, one warm-up and three measured requests.
+A local comparison with the [Space's Torch implementation](https://huggingface.co/spaces/ResembleAI/Chatterbox-Multilingual-TTS/tree/c612a94210c0af895d6b649850d15b7ccca36594) used one RTX 5060 Ti, the same English prompt and normalized reference, seed 42, the original controls (before the pacing update), one warm-up and three measured requests.
 
 | Pipeline | Median wall time | Audio duration | Time per second of audio |
 | --- | ---: | ---: | ---: |

@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, bail, ensure};
 use rubato::{FftFixedInOut, Resampler};
-use std::io::Cursor;
+use std::io::{Cursor, Seek, Write};
 use symphonia::core::{
     audio::SampleBuffer, codecs::DecoderOptions, errors::Error, formats::FormatOptions,
     io::MediaSourceStream, meta::MetadataOptions, probe::Hint,
@@ -91,24 +91,45 @@ fn resample(audio: Vec<f32>, rate: usize) -> Result<Vec<f32>> {
     Ok(output[delay..delay + length].to_vec())
 }
 
-pub fn wav(samples: &[f32]) -> Result<Vec<u8>> {
-    if samples.is_empty() || !samples.iter().all(|x| x.is_finite()) {
-        bail!("Invalid waveform");
-    }
-    let mut out = Cursor::new(Vec::with_capacity(44 + samples.len() * 2));
-    let mut writer = hound::WavWriter::new(
-        &mut out,
+pub fn writer<W: Write + Seek>(out: W) -> Result<hound::WavWriter<W>> {
+    Ok(hound::WavWriter::new(
+        out,
         hound::WavSpec {
             channels: 1,
             sample_rate: RATE as u32,
             bits_per_sample: 16,
             sample_format: hound::SampleFormat::Int,
         },
-    )?;
+    )?)
+}
+
+pub fn append<W: Write + Seek>(
+    writer: &mut hound::WavWriter<W>,
+    samples: &[f32],
+    pause_ms: u32,
+) -> Result<()> {
+    if samples.is_empty() || !samples.iter().all(|x| x.is_finite()) {
+        bail!("Invalid waveform");
+    }
+    let silence = pause_ms as usize * RATE / 1000;
+    ensure!(
+        writer.len() as usize + silence + samples.len() <= (u32::MAX as usize - 36) / 2,
+        "Audio exceeds the 4 GiB RIFF/WAV format limit"
+    );
+    for _ in 0..silence {
+        writer.write_sample(0i16)?;
+    }
     let gain = 32767.0 / samples.iter().fold(1_f32, |peak, s| peak.max(s.abs()));
     for &s in samples {
         writer.write_sample((s * gain).round() as i16)?;
     }
+    Ok(())
+}
+
+pub fn wav(samples: &[f32]) -> Result<Vec<u8>> {
+    let mut out = Cursor::new(Vec::with_capacity(44 + samples.len() * 2));
+    let mut writer = writer(&mut out)?;
+    append(&mut writer, samples, 0)?;
     writer.finalize()?;
     Ok(out.into_inner())
 }

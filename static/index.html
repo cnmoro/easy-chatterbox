@@ -48,6 +48,10 @@ summary{font-weight:600;font-size:14px;padding:10px 0;width:fit-content}summary:
 .settings{display:grid;grid-template-columns:1fr 1fr;gap:16px 32px;margin:12px 0}
 label{display:block;font-weight:600;font-size:14px}output{color:var(--accent);float:right;font-variant-numeric:tabular-nums}
 input,select,textarea{font-weight:400}input{width:100%;margin-top:6px}input[type=range]{padding:0;margin:10px 0 0}
+.pacing{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;margin:20px 0 7px}
+.pacing label{font-size:13px}.pacing input{display:block;margin-top:8px}
+@media(max-width:1020px){.pacing{grid-template-columns:1fr 1fr}.pacing label:first-child{grid-column:1/-1}}
+@media(max-width:460px){.pacing{grid-template-columns:1fr;gap:14px}.editor .row{flex-wrap:wrap}}
 .generate{margin-top:14px;padding-top:19px;border-top:1px solid var(--line)}
 #result{padding:20px 25px}.empty{height:56px;display:flex;align-items:center;gap:16px}.empty .avatar{background:var(--light);color:var(--accent)}
 .empty strong{display:block;font-size:15px}.wave{color:#dedaf9;flex:1;height:42px;width:100%;min-width:52px}
@@ -85,8 +89,13 @@ dialog p{margin-top:12px}dialog .primary{margin-top:20px;width:100%}
 <section>
 <form id="compose">
 <div class="row"><h2><label for="text" style="font-size:inherit">Text to speech</label></h2><select id="lang" aria-label="Language"></select></div>
-<div class="editor"><textarea rows="5" id="text" maxlength="300" required placeholder="Type what you want your voice to say…"></textarea>
-<div class="row"><button class="link plain" id="example" type="button">Try an example</button><span class="muted" id="chars">0 / 300</span></div></div>
+<div class="editor"><textarea rows="5" id="text" required placeholder="Type what you want your voice to say…"></textarea>
+<div class="row"><button class="link plain" id="example" type="button">Try an example</button><span class="muted" id="chars">0 characters</span></div></div>
+<div class="pacing">
+<label>Speed <output for="speed">0.90×</output><input id="speed" type="range" min=".65" max="1.5" step=".05" value=".90"></label>
+<label>Comma pause <output for="comma_pause_ms">220 ms</output><input id="comma_pause_ms" type="range" min="0" max="3000" step="10" value="220"></label>
+<label>Sentence pause <output for="sentence_pause_ms">500 ms</output><input id="sentence_pause_ms" type="range" min="0" max="3000" step="10" value="500"></label>
+</div>
 <details><summary><svg viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>Voice settings<svg class="chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></summary>
 <div class="settings">
 <label>Exaggeration <output for="exaggeration">0.50</output><input id="exaggeration" type="range" min=".25" max="2" step=".05" value=".5"></label>
@@ -96,6 +105,7 @@ dialog p{margin-top:12px}dialog .primary{margin-top:20px;width:100%}
 <p class="muted">Try zero guidance when switching languages. Lower the temperature for steadier delivery.</p>
 </details>
 <div class="row generate"><span class="muted">WAV &nbsp;·&nbsp; 24 kHz &nbsp;·&nbsp; Mono</span>
+<button class="plain" type="button" id="cancel" hidden>Cancel</button>
 <button class="primary" id="generate" disabled><svg><use href="#bars"/></svg><span>Generate speech</span></button></div>
 </form><p role="alert" id="error"></p>
 </section>
@@ -167,25 +177,29 @@ $('remove').onclick=async()=>{
   if(!confirm('Delete “'+active.name+'” and its recording from this computer?'))return;
   try{await api('/v1/voices/'+active.id,{method:'DELETE'});await refresh()}catch(e){error(e)}
 };
-$('text').oninput=()=>{$('chars').textContent=[...$('text').value].length+' / 300'};
+$('text').oninput=()=>{$('chars').textContent=[...$('text').value].length.toLocaleString()+' characters'};
 $('example').onclick=()=>{
   $('lang').value='en';$('text').value='Good morning! The first light is falling across the water, and the whole coast is waking up.';$('text').oninput();$('text').focus();
 };
-for(const slider of document.querySelectorAll('input[type=range]'))slider.oninput=()=>slider.previousElementSibling.value=Number(slider.value).toFixed(2);
+for(const slider of document.querySelectorAll('input[type=range]'))slider.oninput=()=>{
+  slider.previousElementSibling.value=slider.id.endsWith('_ms')?slider.value+' ms':Number(slider.value).toFixed(2)+(slider.id==='speed'?'×':'');
+};
 $('compose').onsubmit=async e=>{
   e.preventDefault();$('error').textContent='';$('generate').disabled=true;$('generate').querySelector('span').textContent='Generating…';
   const voice=active,lang=$('lang').value;
   const body={text:$('text').value,language:lang,voice:voice.id};
-  for(const k of ['temperature','exaggeration','cfg','seed'])body[k]=Number($(k).value);
+  for(const k of ['temperature','exaggeration','cfg','seed','speed','comma_pause_ms','sentence_pause_ms'])body[k]=Number($(k).value);
+  const controller=new AbortController();
+  $('cancel').hidden=false;$('cancel').onclick=()=>controller.abort();
   try{
-    const res=await api('/v1/speech',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const res=await api('/v1/speech',{signal:controller.signal,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const blob=await res.blob();
     if(outputUrl)URL.revokeObjectURL(outputUrl);
     outputUrl=URL.createObjectURL(blob);$('audio').src=$('save').href=outputUrl;
     $('speaker').textContent=voice.name+' · '+lang.toUpperCase();
     $('stats').textContent=Number(res.headers.get('x-audio-seconds')).toFixed(2)+' s of audio in '+(Number(res.headers.get('x-generation-ms'))/1000).toFixed(2)+' s · Seed '+res.headers.get('x-seed');
     $('empty').hidden=true;$('player').hidden=false;
-  }catch(e){error(e)}finally{$('generate').disabled=false;$('generate').querySelector('span').textContent='Generate speech'}
+  }catch(e){if(e.name!=='AbortError')error(e)}finally{$('cancel').hidden=true;$('generate').disabled=false;$('generate').querySelector('span').textContent='Generate speech'}
 };
 for(let i=0;i<70;i++){
   const h=2+Math.abs(Math.sin(i*.17)*Math.cos(i*1.35))*18;

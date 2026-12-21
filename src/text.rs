@@ -1,4 +1,4 @@
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use std::{
     collections::{BTreeMap, HashMap},
     fs,
@@ -92,10 +92,6 @@ impl Frontend {
                 .map(|&n| if n < 2352 { n as usize } else { 1 }),
         );
         ids.push(0);
-        ensure!(
-            ids.len() <= 1024,
-            "Too many tokens. Split the text into shorter phrases"
-        );
         Ok(ids)
     }
 }

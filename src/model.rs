@@ -33,6 +33,9 @@ pub struct Request {
     pub exaggeration: f32,
     pub cfg: f32,
     pub temperature: f32,
+    pub speed: f32,
+    pub comma_pause_ms: u32,
+    pub sentence_pause_ms: u32,
     pub seed: u32,
 }
 
@@ -45,6 +48,9 @@ impl Default for Request {
             exaggeration: 0.5,
             cfg: 0.5,
             temperature: 0.8,
+            speed: 0.90,
+            comma_pause_ms: 220,
+            sentence_pause_ms: 500,
             seed: 0,
         }
     }
@@ -53,8 +59,13 @@ impl Default for Request {
 impl Request {
     pub fn validate(&self) -> Result<()> {
         ensure!(
-            self.text.chars().count() <= 300 && self.text.chars().any(char::is_alphanumeric),
-            "Use 1–300 characters with speakable text"
+            self.text.chars().any(char::is_alphanumeric),
+            "Include at least one letter or digit in the text"
+        );
+        ensure!((0.65..=1.5).contains(&self.speed), "speed must be 0.65–1.5");
+        ensure!(
+            self.comma_pause_ms <= 3000 && self.sentence_pause_ms <= 3000,
+            "comma_pause_ms and sentence_pause_ms must be 0–3000"
         );
         ensure!(
             crate::text::languages().contains_key(&self.language),
@@ -205,19 +216,23 @@ impl Model {
         Ok(cond)
     }
 
-    fn tokens(&mut self, voice: &Conditioning, opts: &Request) -> Result<Vec<i64>> {
-        let ids = self.frontend.encode(&opts.text, &opts.language)?;
+    fn tokens(
+        &mut self,
+        voice: &Conditioning,
+        opts: &Request,
+        text: &str,
+        rng: &mut fastrand::Rng,
+    ) -> Result<Option<Vec<i64>>> {
+        let ids = self.frontend.encode(text, &opts.language)?;
+        if ids.len() > 1024 {
+            return Ok(None);
+        }
         let batch = if opts.cfg > 0.0 { 2 } else { 1 };
         let mut input = self.tables.prompt(voice, &ids, opts, batch);
         let mut total = input.len() / (batch * DIM);
         let mut generated = Vec::new();
         let mut seen = [false; END + 1];
         seen[START] = true;
-        let mut rng = if opts.seed == 0 {
-            fastrand::Rng::new()
-        } else {
-            fastrand::Rng::with_seed(opts.seed as u64)
-        };
 
         // GroupQueryAttention can append directly to a shared past/present buffer.
         // Keep all sixty FP16 tensors on CUDA and vary only the active mask length.
@@ -250,13 +265,9 @@ impl Model {
             let out = self.lm.run_binding(&io)?;
             let logits = out["logits"].try_extract_tensor::<f32>()?.1;
             let last = &logits[(seq - 1) * VOCAB..];
-            let token = sample(last, seq * VOCAB, &seen, opts, &mut rng)?;
+            let token = sample(last, seq * VOCAB, &seen, opts, rng)?;
             if token == END {
-                ensure!(
-                    generated.len() > 2,
-                    "Model stopped early. Try another seed or a longer phrase"
-                );
-                return Ok(generated);
+                return Ok(Some(generated));
             }
             seen[token] = true;
             generated.push(token as i64);
@@ -266,12 +277,34 @@ impl Model {
             }
             total += 1;
         }
-        anyhow::bail!("Speech token limit reached. Split the text or try another seed")
+        Ok(None)
     }
 
-    pub fn synthesize(&mut self, voice: &Conditioning, opts: &Request) -> Result<Vec<f32>> {
+    /// None means this part exceeded a model context window. Retry as smaller parts.
+    pub fn synthesize(
+        &mut self,
+        voice: &Conditioning,
+        opts: &Request,
+        text: &str,
+        rng: &mut fastrand::Rng,
+    ) -> Result<Option<Vec<f32>>> {
         let start = Instant::now();
-        let speech = self.tokens(voice, opts)?;
+        // A very short clause can sample an immediate stop. Give just that
+        // clause another draw before failing the whole narration.
+        let mut attempts = 0;
+        let speech = loop {
+            let Some(speech) = self.tokens(voice, opts, text, rng)? else {
+                return Ok(None);
+            };
+            if speech.len() > 2 {
+                break speech;
+            }
+            attempts += 1;
+            ensure!(
+                attempts < 3,
+                "Model stopped early. Try another seed or a longer phrase"
+            );
+        };
         let lm = start.elapsed();
         let mut tokens = voice.prompt.clone();
         tokens.extend_from_slice(&speech);
@@ -292,7 +325,7 @@ impl Model {
             lm,
             start.elapsed() - lm
         );
-        Ok(samples[..len].to_vec())
+        Ok(Some(samples[..len].to_vec()))
     }
 }
 
@@ -345,9 +378,15 @@ mod tests {
         assert!(req.validate().is_ok());
         assert_eq!(req.voice, "default");
         assert_eq!(req.language, "en");
-        req.text = "é".repeat(300);
+        req.text = "é".repeat(10_000);
         assert!(req.validate().is_ok());
-        req.text.push('!');
+        req.speed = 0.4;
+        assert!(req.validate().is_err());
+        req.speed = 1.;
+        req.sentence_pause_ms = 3001;
+        assert!(req.validate().is_err());
+        req.sentence_pause_ms = 0;
+        req.text = "?!".into();
         assert!(req.validate().is_err());
         assert!(serde_json::from_str::<Request>(r#"{"text":"Hi","typo":1}"#).is_err());
     }

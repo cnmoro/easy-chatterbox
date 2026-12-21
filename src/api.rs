@@ -1,11 +1,13 @@
 use crate::{
     audio,
     model::{Model, Request},
+    narration,
     pool::{Pool, Record},
-    text,
+    tempo, text,
 };
 use axum::{
     Json, Router,
+    body::Body,
     extract::{DefaultBodyLimit, Multipart, Path, State},
     http::{StatusCode, header},
     middleware::{self, Next},
@@ -14,6 +16,7 @@ use axum::{
 };
 use serde_json::json;
 use std::{
+    io::{BufWriter, Seek, Write},
     sync::{Arc, RwLock},
     time::Instant,
 };
@@ -97,7 +100,7 @@ fn find(app: &App, id: &str) -> Result<Arc<Record>> {
 
 async fn work<T: Send + 'static>(
     app: Shared,
-    run: impl FnOnce(&App, &mut Model) -> Result<T> + Send + 'static,
+    run: impl FnOnce(&App, &mut Model, &dyn Fn() -> bool) -> Result<T> + Send + 'static,
 ) -> Result<T> {
     let slot = app.jobs.clone().try_acquire_owned().map_err(|_| {
         Error(
@@ -111,7 +114,8 @@ async fn work<T: Send + 'static>(
         .send(Box::new(move |model| {
             let _slot = slot;
             if !tx.is_closed() {
-                let _ = tx.send(run(&app, model));
+                let result = run(&app, model, &|| tx.is_closed());
+                let _ = tx.send(result);
             }
         }))
         .await
@@ -138,7 +142,7 @@ async fn create(State(app): State<Shared>, mut form: Multipart) -> Result<Respon
     if bytes.is_empty() {
         return Err(bad("Missing audio file"));
     }
-    work(app, move |app, model| {
+    work(app, move |app, model, _| {
         let samples = audio::decode(bytes).map_err(bad)?;
         let record = Record::new(name, text, &samples, model).map_err(internal)?;
         let voice = app
@@ -186,14 +190,56 @@ async fn speech(
         request.seed = fastrand::u32(1..=u32::MAX);
     }
     let voice = find(&app, &request.voice)?;
-    work(app, move |_, engine| {
+    work(app, move |_, engine, cancelled| {
         let start = Instant::now();
-        let samples = engine
-            .synthesize(&voice.conditioning, &request)
-            .map_err(|e| Error(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()))?;
-        let wav = audio::wav(&samples).map_err(internal)?;
+        let mut rng = fastrand::Rng::with_seed(request.seed as u64);
+        // Keep small clips in RAM. Long narrations spill to a temporary file
+        // that is removed on completion, disconnect, or error.
+        let mut spool = tempfile::spooled_tempfile(8 * 1024 * 1024);
+        let mut output = BufWriter::new(&mut spool);
+        let mut writer = audio::writer(&mut output).map_err(internal)?;
+        let mut pending = narration::parts(&request);
+        pending.reverse();
+        let mut count = 0;
+        while let Some(part) = pending.pop() {
+            if cancelled() {
+                return Err(bad("Request cancelled"));
+            }
+            let samples = engine
+                .synthesize(&voice.conditioning, &request, part.text, &mut rng)
+                .map_err(|e| Error(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()))?;
+            let Some(samples) = samples else {
+                let [left, right] = part.bisect().ok_or_else(|| {
+                    Error(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "Speech token limit reached. Try another seed".into(),
+                    )
+                })?;
+                pending.extend([right, left]);
+                continue;
+            };
+            let samples = tempo::prepare(samples, request.speed);
+            audio::append(&mut writer, &samples, part.pause_ms).map_err(internal)?;
+            count += 1;
+        }
+        let seconds = writer.len() as f64 / audio::RATE as f64;
+        writer.finalize().map_err(internal)?;
+        output.flush().map_err(internal)?;
+        drop(output);
+        let (wav, size) = match spool.into_inner() {
+            tempfile::SpooledData::InMemory(buf) => {
+                let bytes = buf.into_inner();
+                let size = bytes.len() as u64;
+                (Body::from(bytes), size)
+            }
+            tempfile::SpooledData::OnDisk(mut file) => {
+                let size = file.metadata().map_err(internal)?.len();
+                file.rewind().map_err(internal)?;
+                let stream = tokio_util::io::ReaderStream::new(tokio::fs::File::from_std(file));
+                (Body::from_stream(stream), size)
+            }
+        };
         let ms = start.elapsed().as_secs_f64() * 1000.;
-        let seconds = samples.len() as f64 / audio::RATE as f64;
         Ok((
             [
                 ("content-type", "audio/wav".into()),
@@ -201,6 +247,8 @@ async fn speech(
                     "content-disposition",
                     "attachment; filename=\"speech.wav\"".into(),
                 ),
+                ("content-length", size.to_string()),
+                ("x-segments", count.to_string()),
                 ("x-generation-ms", format!("{ms:.2}")),
                 ("x-audio-seconds", format!("{seconds:.3}")),
                 ("x-rtf", format!("{:.4}", ms / 1000. / seconds)),

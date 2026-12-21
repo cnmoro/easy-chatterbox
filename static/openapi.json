@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Easy Chatterbox",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "description": "Local multilingual text to speech on NVIDIA CUDA. Use only voices you have permission to clone. See [agent instructions](/agents.md)."
   },
   "paths": {
@@ -12,6 +12,7 @@
           "Speech"
         ],
         "summary": "Generate a WAV from text",
+        "description": "Send a whole passage in one JSON request (up to 2 MiB). The server joins all synthesized phrases in one 24 kHz WAV. Allow extra time for long requests.",
         "operationId": "speak",
         "requestBody": {
           "required": true,
@@ -51,6 +52,12 @@
                 "description": "Generation time divided by audio duration",
                 "schema": {
                   "type": "number"
+                }
+              },
+              "X-Segments": {
+                "description": "Number of synthesized parts joined in this WAV",
+                "schema": {
+                  "type": "integer"
                 }
               },
               "X-Seed": {
@@ -655,7 +662,7 @@
           "text": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 300,
+            "description": "Include a letter or digit. Long passages are split automatically and returned as one WAV.",
             "example": "The air is cool and the sea is calm."
           },
           "voice": {
@@ -710,6 +717,27 @@
             "minimum": 0.25,
             "maximum": 2,
             "default": 0.5
+          },
+          "speed": {
+            "type": "number",
+            "minimum": 0.65,
+            "maximum": 1.5,
+            "default": 0.9,
+            "description": "Pitch-preserving speech speed. 1 uses the model's original tempo."
+          },
+          "comma_pause_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3000,
+            "default": 220,
+            "description": "Silence after a comma, semicolon or colon in milliseconds. Zero leaves timing to the model."
+          },
+          "sentence_pause_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3000,
+            "default": 500,
+            "description": "Silence after sentence endings and line breaks in milliseconds. Zero leaves timing to the model."
           },
           "seed": {
             "type": "integer",

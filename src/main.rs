@@ -1,8 +1,10 @@
 mod api;
 mod audio;
 mod model;
+mod narration;
 mod pool;
 mod setup;
+mod tempo;
 mod text;
 
 use anyhow::Result;
