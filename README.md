@@ -2,6 +2,8 @@
 
 Local voice cloning and speech generation in Rust. Save a reference once, then use its ID to generate 24 kHz WAV audio in 23 languages. The API, browser studio, Swagger UI and agent guide run together on localhost.
 
+[Windows](#start-on-windows) · [Linux / Debian](#start-on-linux-debian) · [API](#api-quick-start)
+
 ## Start on Windows
 
 Use a Windows x64 PC with an NVIDIA GPU, a recent CUDA 12.8-compatible driver, and the Microsoft Visual C++ x64 runtime. Run `nvidia-smi` to check that the driver sees your card.
@@ -14,6 +16,89 @@ cargo run --release --locked
 
 Keep the server window open. Use Ctrl+C to stop it. The first launch uses curl to fetch about 4 GB of pinned model files and CUDA libraries. Allow roughly 7 GB of free space plus build files. The server verifies downloads with SHA-256 and extracts native DLLs directly from package archives. It runs without Python, Torch, FFmpeg or a separate CUDA toolkit. Subsequent runs can work offline.
 
+## Start on Linux (Debian)
+
+These Bash commands target Debian 12 or 13 on x86-64 with an NVIDIA GPU. The build and speech example were tested on Debian 13 under WSL2 with an RTX 5060 Ti. Allow about 10 GB of free space for the build, native libraries and models. The first setup needs internet access.
+
+### 1. Check the GPU and build tools
+
+Run `nvidia-smi` in Linux. It must list your GPU. On native Debian, install a [driver compatible with CUDA 12.8](https://docs.nvidia.com/datacenter/tesla/driver-installation-guide/latest/debian.html) if needed. On [WSL2](https://docs.nvidia.com/cuda/wsl-user-guide/index.html), use the NVIDIA driver on Windows. If the command is missing in WSL, add `/usr/lib/wsl/lib` to your `PATH`.
+
+```bash
+sudo apt update
+sudo apt install -y build-essential ca-certificates cmake curl git pkg-config python3-pip
+nvidia-smi --query-gpu=index,name,memory.free --format=csv
+```
+
+Use [stable Rust](https://rust-lang.org/tools/install/). If you already have a recent stable toolchain, skip this block.
+
+```bash
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+source "$HOME/.cargo/env"
+```
+
+### 2. Build and install the GPU libraries once
+
+Run these commands as your normal user. On WSL2, clone into the Linux filesystem (for example, under `~/projects`) to speed up model loading. If you already have a checkout, start in its root directory and skip the first two lines.
+
+```bash
+git clone https://github.com/cnmoro/easy-chatterbox.git
+cd easy-chatterbox
+cargo build --release --locked
+
+python3 -m pip install --target runtime/linux --no-deps --only-binary=:all: --no-cache-dir \
+  onnxruntime-gpu==1.24.4 nvidia-cuda-runtime-cu12==12.8.90 \
+  nvidia-cublas-cu12==12.8.4.1 nvidia-cudnn-cu12==9.10.2.21 \
+  nvidia-cufft-cu12==11.3.3.83 nvidia-cuda-nvrtc-cu12==12.8.93 \
+  nvidia-nvjitlink-cu12==12.8.93 nvidia-curand-cu12==10.3.9.90
+```
+
+Pip installs the [ONNX Runtime CUDA libraries](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html) inside this checkout. Python is only used during setup. The Rust server runs directly against the shared libraries.
+
+### 3. Create the launcher and start the server
+
+Paste this block once from the repository root. It keeps the library paths local to the server process.
+
+```bash
+cat > runtime/start-linux <<'EOF'
+#!/usr/bin/env bash
+set -e
+cd "$(dirname "$0")/.."
+ort="$PWD/runtime/linux/onnxruntime/capi"
+export ORT_DYLIB_PATH="$ort/libonnxruntime.so.1.24.4"
+export LD_LIBRARY_PATH="$ort${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+for lib in "$PWD"/runtime/linux/nvidia/*/lib; do
+  export LD_LIBRARY_PATH="$lib:$LD_LIBRARY_PATH"
+done
+exec ./target/release/easy-chatterbox "$@"
+EOF
+chmod +x runtime/start-linux
+./runtime/start-linux
+```
+
+**For subsequent starts**, run `./runtime/start-linux` from the repository root. Open [the studio](http://127.0.0.1:8787/) or [Swagger UI](http://127.0.0.1:8787/swagger-ui/). The first start downloads about 2.2 GB of model files to `models/`. Saved voices live in `data/`. Stop the server with Ctrl+C.
+
+To choose a GPU and port, run `CHATTERBOX_GPU=1 CHATTERBOX_PORT=8788 ./runtime/start-linux` using an index shown by `nvidia-smi`. For a remote Debian host, forward the default port from your computer with `ssh -N -L 8787:127.0.0.1:8787 user@server`. Keep the tunnel open and use the same localhost links.
+
+### 4. Verify speech generation
+
+In a second terminal, check `/health`. Wait for `"status":"ready"` and `"backend":"onnxruntime-cuda"` before requesting a WAV.
+
+```bash
+curl -sS http://127.0.0.1:8787/health
+```
+
+```bash
+curl -fsS http://127.0.0.1:8787/v1/speech \
+  -H 'Content-Type: application/json' \
+  -d '{"language":"pt","text":"Olá! Este é um teste de voz no Debian."}' \
+  -o teste.wav
+```
+
+If a shared library is missing, check that you launched via `./runtime/start-linux` and installed all packages together in `runtime/linux`. An existing CPU-only ONNX Runtime cannot run this server.
+
+## Local links
+
 | Local link | Purpose |
 | --- | --- |
 | [Speech studio](http://127.0.0.1:8787/) | Add a voice, enter text, listen and download |
@@ -22,7 +107,7 @@ Keep the server window open. Use Ctrl+C to stop it. The first launch uses curl t
 | [OpenAPI](http://127.0.0.1:8787/openapi.json) | Generate a client |
 | [Health](http://127.0.0.1:8787/health) | Check readiness, device and queue |
 
-Startup can take about a minute even after downloads. The studio displays progress. API calls return 503 with a stage until the model is ready. The first generation on a new driver can take extra time to compile GPU kernels.
+Startup can take a minute or more after downloads, especially on WSL2. The studio displays progress. API calls return 503 with a stage until the model is ready. The first generation on a new driver can take extra time to compile GPU kernels.
 
 ## Make a voice
 
