@@ -95,7 +95,10 @@ curl -fsS http://127.0.0.1:8787/v1/speech \
   -o teste.wav
 ```
 
-If a shared library is missing, check that you launched via `./runtime/start-linux` and installed all packages together in `runtime/linux`. An existing CPU-only ONNX Runtime cannot run this server.
+### Troubleshooting
+
+- **Missing shared library.** Launch via `./runtime/start-linux` and install all packages together in `runtime/linux`. A CPU-only ONNX Runtime cannot run this server.
+- **CUDA error on exit.** During testing on Debian 13 under WSL2, Ctrl+C triggered `CUDA failure 4: driver shutting down` while ONNX Runtime released memory. Both speech requests had already produced valid WAV files. If you manage the server with a process supervisor, allow for an abnormal exit on shutdown.
 
 ## Local links
 
